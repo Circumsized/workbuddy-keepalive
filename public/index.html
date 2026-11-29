@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>server-guard · 服务器保活控制台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🛡️ server-guard</h1>
+    <span class="badge" id="liveBadge">加载中…</span>
+    <span class="badge" id="connBadge">连接中…</span>
+    <div class="spacer"></div>
+    <button id="btnProbe">🔄 立即探测</button>
+    <button id="btnDeep">🔍 深度巡检</button>
+    <button id="btnHeal" class="primary">🩹 全量自愈</button>
+    <button id="btnLogout">退出</button>
+  </header>
+
+  <!-- 系统监控 -->
+  <div class="grid">
+    <div class="card">
+      <h2>CPU</h2>
+      <div class="metric"><span class="v" id="m-cpu">-</span></div>
+      <div id="b-cpu" class="bar"><i style="width:0%"></i></div>
+      <div class="small" id="s-load">-</div>
+    </div>
+    <div class="card">
+      <h2>内存</h2>
+      <div class="metric"><span class="v" id="m-mem">-</span></div>
+      <div id="b-mem" class="bar"><i style="width:0%"></i></div>
+      <div class="small" id="s-mem">-</div>
+    </div>
+    <div class="card">
+      <h2>磁盘 /workspace</h2>
+      <div class="metric"><span class="v" id="m-disk">-</span></div>
+      <div id="b-disk" class="bar"><i style="width:0%"></i></div>
+      <div class="small" id="s-disk">-</div>
+    </div>
+    <div class="card">
+      <h2>运行时长</h2>
+      <div class="metric"><span class="v" id="m-up">-</span></div>
+      <div class="small" id="s-up">-</div>
+    </div>
+  </div>
+
+  <!-- 服务器实例保活（核心目标） -->
+  <div class="section">
+    <div class="hd">
+      <h2>🛡️ 服务器实例保活</h2>
+      <span class="small">主动向平台发送活跃信号，延长沙箱寿命（对应参考项目实例心跳）</span>
+    </div>
+    <div class="card" id="serverKaCard">
+      <div class="grid" style="margin:0">
+        <div>
+          <div class="small">守护状态</div>
+          <div class="metric"><span class="v" id="sk-state" style="font-size:17px">-</span></div>
+        </div>
+        <div><div class="small">续命成功 / 失败</div><div class="metric"><span class="v" id="sk-reg">-</span></div></div>
+        <div><div class="small">对话喂狗 成功 / 失败</div><div class="metric"><span class="v" id="sk-chat">-</span></div></div>
+        <div><div class="small">上次续命 / 距今</div><div class="small" id="sk-last">-</div></div>
+      </div>
+      <div class="grid" style="margin:10px 0 0">
+        <div><div class="small">沙箱连续运行（未重建）</div><div class="metric"><span class="v" id="sk-uptime" style="font-size:15px">-</span></div></div>
+        <div><div class="small">检测到重建次数</div><div class="metric"><span class="v" id="sk-rebuild" style="font-size:15px">-</span></div></div>
+      </div>
+      <div class="small" style="margin-top:10px">机制（v4.2 续命零阻塞）：主循环每 <span id="sk-interval">-</span>s 纯 curl 续命（距上次达最大间隔即 POST <code>/healthz/registry</code>，延长到 <span id="sk-expire">-</span>，绝不等待对话）；headless 对话每 120s 在<b>后台异步</b>喂 ACP 流 keepalive 并等 ACK（40s 硬超时，卡死不拖垮续命）。requestId=<span id="sk-rid">-</span>（平台硬上限 72h）</div>
+    </div>
+  </div>
+
+  <!-- 保活引擎状态 -->
+  <div class="section">
+    <div class="hd">
+      <h2>⚙️ 服务自愈引擎</h2>
+      <div class="spacer"></div>
+      <label class="toggle"><input type="checkbox" id="ka-enabled"> 开启</label>
+      <span class="small">间隔</span>
+      <input id="ka-interval" type="number" min="20" value="60" style="width:70px;background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:6px;padding:6px">
+      <span class="small">秒</span>
+      <button id="kaSave" class="primary">保存</button>
+    </div>
+    <div class="card">
+      <div class="grid" style="margin:0">
+        <div><div class="small">已完成轮次</div><div class="metric"><span class="v" id="ka-cycles">-</span></div></div>
+        <div><div class="small">累计自愈次数</div><div class="metric"><span class="v" id="ka-heals">-</span></div></div>
+        <div><div class="small">下次心跳</div><div class="metric"><span class="v" id="ka-next">-</span></div></div>
+        <div><div class="small">最近心跳</div><div class="small" id="ka-last">-</div></div>
+      </div>
+      <div class="small" style="margin-top:10px">最近深度巡检：<span id="ka-lastdeep">-</span></div>
+    </div>
+  </div>
+
+  <!-- 服务栈状态 -->
+  <div class="section">
+    <div class="hd"><h2>🖥️ 本机服务栈</h2><span class="small">掉线自动拉起 · 点击「重启」手动干预</span></div>
+    <table>
+      <thead><tr><th>服务</th><th>标识</th><th>类型</th><th>端口</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="svcBody"><tr><td colspan="6" class="small">加载中…</td></tr></tbody>
+    </table>
+  </div>
+
+  <!-- 日志 -->
+  <div class="section">
+    <div class="hd">
+      <h2>📜 日志</h2>
+      <div class="tabs">
+        <button id="tabLog" class="active">事件日志</button>
+        <button id="tabHeart">心跳日志</button>
+      </div>
+    </div>
+    <div class="logbox" id="logbox"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

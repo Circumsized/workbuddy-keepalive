@@ -1,0 +1,8 @@
+# 动态运行时数据（不入版本）
+data/
+*.log
+*.log.bak-brush
+*.inflight
+.chat-result
+node_modules/
+*.pid
