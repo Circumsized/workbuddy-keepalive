@@ -281,3 +281,21 @@ cd /workspace/CPA/server-guard && setsid nohup bash keepalive-watchdog.sh \
 判据：`last_active` 零值 + 其它服务器正常 = 本机 agent 未上报；前台 debug 运行（`debug: true`）看是否卡在自更新锁。
 
 修复后樱桃 last_active 恢复正常（与其它服务器同步到秒），CPU 4 核 / 内存 8G / 已用近满。
+
+### 内存占用高的量化分析（2026-11-30 06:42）
+
+面板修正为 cgroup 视角后显示内存 100%，拆解 `memory.stat`：
+
+- `anon`（匿名，不可回收）≈ 6.24 GiB ← 真正吃满 8G 的元凶
+- `file`（页缓存，可回收）≈ 1.00 GiB
+- `kernel` ≈ 0.80 GiB、`shmem` ≈ 0.66 GiB、`slab` ≈ 0.69 GiB
+- 对比 earlier：anon 从 ~3.98G 涨到 ~6.24G（+2.26G），file 从 ~3.86G 降到 ~1.00G —— 说明是**真实匿名内存膨胀**，不是缓存虚高。`memory.events` 的 `max=449999`（撞顶 45 万次），但 `oom_kill=0`（靠回收 file cache 撑住）。
+
+进程 RSS 聚合（合计 8.12G）：
+- `xfdesktop` 2.25 GiB ← **单个进程异常膨胀**（11-29 15:21 启动，线程 11、fd 32），疑似内存泄漏
+- `node` 合计 1.79 GiB（3 个 `--prewarm` + 1 个 headless 对话 + server.js）
+- `CherryStudio` 0.66G、`Xvfb` 0.54G、`astrbot` 0.53G、`mihomo-party` 0.46G、`chrome` 0.43G、`CLIProxyAPI` 0.37G、`sandbox-proxy` 0.23G
+
+关键：**xfdesktop 一个进程就占 2.25G（占总量 28%）**，是最大单点。图形桌面栈（xfdesktop+Xvfb+CherryStudio+chrome+mihomo）合计约 4.3G。
+
+省内存优先级：① 重启/禁用 xfdesktop（回收 2G+，但影响桌面网页访问）；② 减少 codebuddy prewarm（3 个约 1.1G）；③ 关 astrbot（0.53G）。核心不可动：server-keepalive、sandbox-proxy、哪吒 agent、CLIProxyAPI、cpa-manager-plus。
