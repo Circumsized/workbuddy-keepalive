@@ -322,3 +322,23 @@ cd /workspace/CPA/server-guard && setsid nohup bash keepalive-watchdog.sh \
 - `taskset` 绑核 ✅ 成功 —— 但 cgroup 已限 4 核，绑核意义不大
 
 真正有效只有两条：①应用层内存上限（给 Node/Chrome 设 --max-old-space-size）；②精简常驻进程（xfdesktop 2.25G、3 个 prewarm、astrbot）。
+
+### 批量关闭高内存 GUI/业务进程（2026-11-30 07:10）
+
+内存从 7.99G → 3.82G（省 4.2G / 52%），anon 从 5.70G → 1.48G。面板樱桃内存占用显示 48%（原 100%）。
+
+关闭清单与恢复命令（s6 监管的服务必须走 s6-svc，直接 kill 会重生）：
+| 对象 | 关闭方式 | 恢复命令 |
+|---|---|---|
+| Chrome | `pkill -x chrome`（xfce4-session 拉起，重登桌面会回来） | 重开桌面或手动启动 |
+| xfdesktop | `kill <pid>` | `DISPLAY=:1 xfdesktop &` |
+| Xvfb | `docker exec workbuddy-devtop s6-svc -d /run/service/svc-xorg` | `docker exec workbuddy-devtop s6-svc -u /run/service/svc-xorg` |
+| CherryStudio | 随 Xvfb 停自动退出 | `s6-svc -u svc-xorg` 后重开桌面 |
+| mihomo-party GUI | 随 Xvfb 停自动退出（保留 sidecar mihomo-smart + clashfwd 代理核心） | 同上 |
+| CLIProxyAPI | `docker stop cli-proxy-api`（业务核心！CPA/Cursor 凭证转换依赖它） | `docker start cli-proxy-api` |
+| astrbot | `docker exec workbuddy-devtop s6-svc -d /run/service/svc-astrbot` | `docker exec workbuddy-devtop s6-svc -u /run/service/svc-astrbot` |
+
+⚠️ 副作用：桌面网页访问(3000/2222)看不到画面；CPA 业务(CLIProxyAPI)已停——需要时按上表恢复。
+核心未动：保活(31165)、哪吒agent(1912557)、emulator、watchdog、sandbox-proxy、cpa-manager、clashfwd 均正常。
+
+教训：`pkill -f '<字符串>'` 若字符串出现在自身命令行会 SIGTERM 自杀，改用 `pkill -x <进程名>` 或精确 PID。
