@@ -269,3 +269,15 @@ kill $(pgrep -f '^bash keepalive-watchdog.sh$')   # 用新脚本重启 watchdog 
 cd /workspace/CPA/server-guard && setsid nohup bash keepalive-watchdog.sh \
    >>/workspace/CPA/logs/watchdog-supervisor.log 2>&1 < /dev/null &
 ```
+
+### 哪吒离线根因复盘（2026-11-30 06:35–06:41）
+
+现象：面板樱桃 `last_active` 变零值（离线），其它 5 台服务器正常。三个叠加原因：
+
+1. **自更新锁卡死（主因）**：`/tmp/nezha-agent/agent-a8a0da8.stat`（11-29 15:22 残留）让 agent 启动时打印 `found self-update stat file, waiting for another process to finish update...` 后一直等待，从不连面板。反复 `kill` agent 触发自更新流程会新生成此锁。→ 已删锁 + `disable_auto_update: true`。
+2. **watchdog 重复实例**：我手动 `setsid` 起的 watchdog（PPID=1）与 supervisor 托管的（PPID=61）并存，06:41:29 同时拉起两个。→ 已杀手动实例，**只保留 supervisor 托管**（autostart/autorestart，重建后能自愈）。
+3. **wrapper 切换窗口**：改 watchdog 磁盘文件后，运行中的旧 watchdog 内存里仍是旧逻辑，需重启进程才生效；期间出现短暂空窗。
+
+判据：`last_active` 零值 + 其它服务器正常 = 本机 agent 未上报；前台 debug 运行（`debug: true`）看是否卡在自更新锁。
+
+修复后樱桃 last_active 恢复正常（与其它服务器同步到秒），CPU 4 核 / 内存 8G / 已用近满。
