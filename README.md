@@ -299,3 +299,26 @@ cd /workspace/CPA/server-guard && setsid nohup bash keepalive-watchdog.sh \
 关键：**xfdesktop 一个进程就占 2.25G（占总量 28%）**，是最大单点。图形桌面栈（xfdesktop+Xvfb+CherryStudio+chrome+mihomo）合计约 4.3G。
 
 省内存优先级：① 重启/禁用 xfdesktop（回收 2G+，但影响桌面网页访问）；② 减少 codebuddy prewarm（3 个约 1.1G）；③ 关 astrbot（0.53G）。核心不可动：server-keepalive、sandbox-proxy、哪吒 agent、CLIProxyAPI、cpa-manager-plus。
+
+### 内存/CPU 优化手段可行性实测（2026-11-30 06:55）
+
+结论：**所有内核级优化与系统参数调整都被容器权限封死，用户态仅有有限手段**。
+
+不可行（全部实测 permission denied / 不支持）：
+| 手段 | 结果 | 证据 |
+|---|---|---|
+| swapon / swapfile | ❌ | Operation not permitted（缺 CAP_SYS_ADMIN） |
+| zram 内存压缩 | ❌ | 无 /dev/zram，modprobe 不可用 |
+| zswap | ❌ | 未启用，不可写 |
+| swappiness / vfs_cache_pressure | ❌ | 写回原值均 permission denied |
+| drop_caches 清缓存 | ❌ | 写 0(no-op) 都 permission denied |
+| THP 透明大页 | ❌ | permission denied |
+| cgroup quota/weight/high | ❌ | 写回原值均 permission denied |
+| memory.reclaim 主动回收 | ❌ | permission denied |
+| renice 提优先级(负值) | ❌ | 需 CAP_SYS_NICE |
+
+有限可行（用户态，不改变总量）：
+- `renice +5`（降优先级让出 CPU）✅ 成功 —— 但只是让出，不增加 4 核配额
+- `taskset` 绑核 ✅ 成功 —— 但 cgroup 已限 4 核，绑核意义不大
+
+真正有效只有两条：①应用层内存上限（给 Node/Chrome 设 --max-old-space-size）；②精简常驻进程（xfdesktop 2.25G、3 个 prewarm、astrbot）。
