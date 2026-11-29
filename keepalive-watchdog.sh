@@ -9,6 +9,7 @@ BASE=/workspace/CPA/server-guard
 WKLOG=$BASE/data/keepalive-watchdog.log
 NZ_BIN=/opt/nezha/agent/nezha-agent
 NZ_CFG=/opt/nezha/agent/config.yml
+NZ_WRAP=/opt/nezha/nezha-agent-wrapper.sh
 ts(){ date '+%F %T'; }
 mkdir -p "$BASE/data"
 
@@ -19,10 +20,13 @@ while true; do
     cd "$BASE" && setsid nohup bash server-keepalive.sh >>/workspace/CPA/logs/supervisor-server-keepalive.log 2>&1 < /dev/null &
   fi
 
-  # ② 哪吒 agent（用二进制全路径精确匹配，避免误伤 grep/命令行）
-  if [ -x "$NZ_BIN" ] && ! pgrep -f "^${NZ_BIN} " >/dev/null 2>&1; then
-    echo "[$(ts)] ⚠️ 哪吒 agent 不在，重新拉起（面板樱桃）" >>"$WKLOG"
-    setsid nohup "$NZ_BIN" -c "$NZ_CFG" >>/var/log/nezha-supervisor.log 2>&1 < /dev/null &
+  # ② 哪吒 agent（经 wrapper 以 cgroup 视角启动；exec 后命令行仍是真二进制，检测方式不变）
+  #    同时检测 wrapper 进程本身，避免 exec 前的短暂窗口被重复拉起
+  if [ -x "$NZ_BIN" ] \
+     && ! pgrep -f "^${NZ_BIN} " >/dev/null 2>&1 \
+     && ! pgrep -f "[n]ezha-agent-wrapper.sh" >/dev/null 2>&1; then
+    echo "[$(ts)] ⚠️ 哪吒 agent 不在，经 wrapper 重新拉起（面板樱桃，cgroup 视角）" >>"$WKLOG"
+    setsid nohup bash "$NZ_WRAP" >>/var/log/nezha-supervisor.log 2>&1 < /dev/null &
   fi
   sleep 30
 done

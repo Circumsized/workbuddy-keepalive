@@ -230,3 +230,42 @@ cat /workspace/CPA/server-guard/data/server-keepalive.state.json
 - registry 接口是平台内部接口，若平台升级变更路径/校验，需重新适配。
 - 哪吒面板"樱桃"的显示名只能在面板端设置（agent 侧无 name 字段）；agent 侧只保证进程常驻、与面板建连。
 - 沙箱重建频率：本次观测 13:42、14:52 各一次（`rebuildCount=2`），即使 v4.2 续命全程正常仍发生 → 平台主动调度不可控，watchdog 自愈是最后防线。
+
+## 哪吒探针数据修正（cgroup 视角，2026-11-30）
+
+### 问题
+哪吒 agent 读的是 `/proc`（宿主机全局伪文件系统），面板"樱桃"显示的 CPU 9.86% / 内存 21G(18%) / 32核123G 是**整机口径**，而非本沙箱真实配额。Linux 无 `proc` namespace，`/proc/cpuinfo`、`/proc/meminfo`、`/proc/stat` 对容器内进程仍暴露宿主机数据；真正限制资源的是 cgroup（本沙箱 `cpu.max=4核`、`memory.max=8G`，且对容器内只读、不可改）。
+
+### 修正方案
+用私有 mount namespace 让 agent 看到 cgroup 视角的 /proc，系统其它进程不受影响：
+
+```
+/opt/nezha/cgroup-proc-emulator.sh      # 每 2s 生成伪造 meminfo/stat/cpuinfo（按 cgroup 实时换算）
+/opt/nezha/nezha-agent-wrapper.sh       # unshare -m 私有命名空间 bind 覆盖后 exec 真 agent
+keepalive-watchdog.sh                   # ③ 启动命令改为 wrapper（NZ_WRAP 变量）
+/opt/nezha/agent/config.yml             # disable_auto_update: true（备份 .bak）
+```
+
+- 伪造内存：`MemTotal=memory.max(8G)`、`MemAvailable=memory.max-memory.current` → 面板显示 8G/已用近满。
+- 伪造 CPU：`/proc/stat` 按 `cpu.stat.usage_usec` 换算，`cpuinfo` 只留 4 核 → 面板显示 4 Virtual Core。
+- 磁盘保持整机 256G（沙箱与整机共享同一 overlay，47G/256G 合理，未改）。
+- watchdog 的 `pgrep -f "^${NZ_BIN} "` 检测不变：wrapper 最终 `exec` 的就是真二进制，命令行匹配照常生效。
+
+### 结果
+面板樱桃：CPU `4 Virtual Core`、内存 `8.00 GiB`、内存已用 7.99G(100%)、`last_active` 正常上报。
+
+### 附带修复：自更新锁卡死 agent
+排查中发现 `last_active` 变零值、agent 不上报，根因是残留锁文件 `/tmp/nezha-agent/agent-a8a0da8.stat`（反复 kill agent 触发自更新留下），agent 打印 `found self-update stat file, waiting for another process to finish update...` 后一直等待。已删除锁文件并设 `disable_auto_update: true`。
+
+### 面板凭据
+面板 `http://120.46.151.234:8008`，账号 `admin`，口令 **`admin`**（旧记录的 hd040605 已失效）。API 认证头：`Authorization: Bearer <token>`，登录 `POST /api/v1/login` body `{"username":"admin","password":"admin"}`。
+
+### 回滚
+```bash
+cp /opt/nezha/agent/config.yml.bak /opt/nezha/agent/config.yml
+cp /workspace/CPA/server-guard/keepalive-watchdog.sh.bak-prewrapper \
+   /workspace/CPA/server-guard/keepalive-watchdog.sh
+kill $(pgrep -f '^bash keepalive-watchdog.sh$')   # 用新脚本重启 watchdog 才会生效
+cd /workspace/CPA/server-guard && setsid nohup bash keepalive-watchdog.sh \
+   >>/workspace/CPA/logs/watchdog-supervisor.log 2>&1 < /dev/null &
+```
