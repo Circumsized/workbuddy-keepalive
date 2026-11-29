@@ -167,6 +167,20 @@ supervisord(PID1 子)  ──托管──>  keepalive-watchdog.sh   [keepalive-w
 
 **注意**：本沙箱 supervisor 的 XML-RPC 端口(9001)未开、无 supervisorctl 前端，但 **supervisord 本体及 `*.conf` autostart 正常工作**（HUP 可触发 reload）。此前"状态机异常"的判断不准确。
 
+## Git 版本追踪与回滚（保活V1 / 保活V2）
+
+本目录已 `git init`，用 tag 固化保活方案，支持一键回滚（`.gitignore` 排除 data/ 动态数据）。
+
+| tag | commit | 版本 | 对应时段 |
+|---|---|---|---|
+| `保活V1` | 770599b | v3.2 凌晨稳定版 | 01:17→13:24 连续在线 **12h6m**（用户指定固化） |
+| `保活V2` | 11d4e34 | v4.2 当前修复版 | 14:24→至今（续命零阻塞） |
+
+- **保活V1** 的 v3.2 脚本由会话记录精确重放还原（原脚本已被覆盖），存于 `versions/server-keepalive.v3.2.sh`，`bash -n` 校验通过。细节见 `versions/README.md`。
+- 回滚到 V1：`git show 保活V1:server-keepalive.sh > server-keepalive.sh` 后重启守护。
+- 对比：`git diff 保活V1 保活V2 -- server-keepalive.sh`（162 增 / 100 删）。
+- 注意：V1 是对话同步调用（理论上有卡死拖垮续命风险，v4 时期实际触发过）；V2 根治了该风险。选 V1 是用户指定的稳定基线，若要根治卡死风险用 V2。
+
 ## 关键文件
 
 - `server-keepalive.sh` —— 服务器级保活守护（核心，v4.2 异步解耦）
