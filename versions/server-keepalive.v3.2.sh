@@ -33,10 +33,10 @@
 # ============================================================
 set -u
 
-BASE=/workspace/CPA/server-guard
+BASE=${SG_BASE:-/workspace/CPA/server-guard}
 LOG=$BASE/data/server-keepalive.log
 STATE=$BASE/data/server-keepalive.state.json
-PROJ=/root/.codebuddy/projects/workspace
+PROJ=${SG_PROJ_DIR:-/root/.codebuddy/projects/workspace}
 
 # [v3.1] 单实例互斥锁（借鉴脚本猫 claim/TAB_ID 防多实例重复执行）：
 # watchdog + supervisor + 手动拉起可能同时拉起多个守护，flock 保证全局只有一个在跑。
@@ -48,7 +48,7 @@ if command -v flock >/dev/null 2>&1 && exec 9>"$LOCK"; then
     exit 0
   fi
 fi
-CB=/root/.nvm/versions/node/v22.13.1/lib/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy
+CB=${SG_CODEBUDDY_BIN:-$(command -v codebuddy 2>/dev/null || echo /usr/local/bin/codebuddy)}
 REG_URL="http://127.0.0.1:65213/healthz/registry"
 HEALTH_URL="http://127.0.0.1:65225/api/health"
 REG_INTERVAL=${SG_REG_INTERVAL:-120}       # 续命间隔（秒），远小于空闲阈值

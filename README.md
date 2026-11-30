@@ -1,6 +1,38 @@
-# server-guard —— 服务器保活系统
+# workbuddy keepalive —— 服务器保活系统
 
-参考 `github.com/ihpdc/xingchenbaohuo-pdc`（teleagent-dashboard）的**逻辑思路**：定时主动向平台发"活跃信号"，让平台判定这台实例正在使用，从而不回收。
+> 开源版本。原项目名 `server-guard`，参考 `github.com/ihpdc/xingchenbaohuo-pdc`（teleagent-dashboard）的**逻辑思路**：定时主动向平台发"活跃信号"，让平台判定这台实例正在使用，从而不回收。
+
+## 简介
+
+针对**会在空闲后回收沙箱实例**的 AI Coding 平台（CodeBuddy / AgentOS 类环境），本方案通过两条信号维持实例存活：
+
+1. **寿命续期**：周期性 `POST` 平台本地 registry 接口，重置实例到期时间（主机制）；
+2. **活跃对话**：用 headless CLI 定时发起真实会话并校验 ACK 回执，模拟"人在使用"。
+
+配套一个 Web 面板查看续命/对话状态，以及一个 watchdog 统一托管保活进程与监控 agent，保证崩溃/重建后自愈。
+
+## 免责声明
+
+本项目仅用于**在自己拥有合法使用权的沙箱/服务器环境中防止实例被误回收**。请遵守你所使用平台的**服务条款**；不得用于规避配额、滥用免费资源或任何违反平台政策的用途。作者不对滥用行为负责。
+
+## 快速开始
+
+```bash
+# 1. 复制配置示例并填入自己的凭据（口令、URL 等绝不入库）
+cp data/config.json.example data/config.json
+vim data/config.json
+
+# 2. 按需设置环境变量（路径/命令因环境而异）
+#   SG_BASE          项目根目录，默认 /workspace/CPA/server-guard
+#   SG_PROJ_DIR      AgentOS 会话目录，默认 /root/.codebuddy/projects/workspace
+#   SG_CODEBUDDY_BIN codebuddy 可执行文件，默认从 PATH 查找
+#   SG_ADMIN_KEY     面板/API 管理口令（也可用 data/config.json 的 panel.password）
+
+# 3. 启动
+bash start.sh
+```
+
+> 具体机制、参数调优、事故复盘与回滚方法见下文。
 
 > ⚠️ 保活目标是**整台服务器（沙箱实例）本身**，不是里面跑的某个服务。
 
@@ -14,7 +46,7 @@
   ```
 - `65213` 端口是 api 服务（`/.PlnPyKFp4CRfFtgC1/api/lib/healthz.js`），收到后注册到期时间并启动外部心跳循环（每 50s 向云端 `/healthz/registry` 报活）。
 - 指标：`sandbox_proxy_sandbox_life_extend_total{status="success"}`（可在 `http://127.0.0.1:9090/metrics` 查）。
-- `requestId` 校验白名单包含当前 AgentOS 会话 ID = `$AGENTOS_RUNTIME_ID`（如 `2096530239641735168`）。
+- `requestId` 校验白名单包含当前 AgentOS 会话 ID = `$AGENTOS_RUNTIME_ID`（运行时注入，开源版本不含具体值）。
 - ✅ **已实测**：手动 POST 上述接口返回 `{"status":"ok","requestId":"...","expireTime":...}`。
 
 ### 2. 会话活跃 watchdog —— 辅助机制
@@ -163,7 +195,7 @@ supervisord(PID1 子)  ──托管──>  keepalive-watchdog.sh   [keepalive-w
 - watchdog 由 supervisor 托管（autostart+autorestart）；它再作为**唯一**进程管理者拉起保活和哪吒。
 - **已停用** supervisor 对 `server-keepalive`/`nezha-agent` 的直接托管（配置改 `.conf.disabled`）——原来两路同时拉会产生两个同 uuid agent 互相抢占、都连不上面板。
 - 实测收敛：面板 ESTAB 连接=1、agent=1、保活=1，持续稳定；15:21 沙箱再重建（rebuildCount=2）后 watchdog 自动恢复了全部三个进程。
-- 面板连通验证：`netstat -antp | grep 120.46.151.234:8008` 应有 ESTAB；agent 配置 `/opt/nezha/agent/config.yml`（uuid=722e5273…，server=120.46.151.234:8008）。
+- 面板连通验证：`netstat -antp | grep <面板IP>:8008` 应有 ESTAB；agent 配置 `/opt/nezha/agent/config.yml`（uuid=<你的uuid>，server=<面板IP>:8008）。
 
 **注意**：本沙箱 supervisor 的 XML-RPC 端口(9001)未开、无 supervisorctl 前端，但 **supervisord 本体及 `*.conf` autostart 正常工作**（HUP 可触发 reload）。此前"状态机异常"的判断不准确。
 
@@ -206,10 +238,10 @@ supervisord(PID1 子)  ──托管──>  keepalive-watchdog.sh   [keepalive-w
 ## 访问
 
 ```
-http://172.24.0.9:8590   用户名 admin 口令 hd040605
+http://<面板IP>:8590   用户名/口令见 data/config.json（已 gitignore，不入库）
 ```
 
-面板「服务器实例保活」卡片显示 requestId、续命/对话成功失败数、上次时间。
+面板「服务器实例保活」卡片显示 requestId、续命/对话成功失败数、上次时间。首次使用请复制 `data/config.json.example` 并填入自己的凭据。
 
 ## 验证命令
 
@@ -257,8 +289,8 @@ keepalive-watchdog.sh                   # ③ 启动命令改为 wrapper（NZ_WR
 ### 附带修复：自更新锁卡死 agent
 排查中发现 `last_active` 变零值、agent 不上报，根因是残留锁文件 `/tmp/nezha-agent/agent-a8a0da8.stat`（反复 kill agent 触发自更新留下），agent 打印 `found self-update stat file, waiting for another process to finish update...` 后一直等待。已删除锁文件并设 `disable_auto_update: true`。
 
-### 面板凭据
-面板 `http://120.46.151.234:8008`，账号 `admin`，口令 **`admin`**（旧记录的 hd040605 已失效）。API 认证头：`Authorization: Bearer <token>`，登录 `POST /api/v1/login` body `{"username":"admin","password":"admin"}`。
+### 面板凭据（哪吒探针，示例）
+面板 `http://<面板IP>:<端口>`，账号口令为**部署时自定义**，切勿写入代码库。API 认证头：`Authorization: Bearer <token>`，登录 `POST /api/v1/login` body `{"username":"<user>","password":"<pass>"}`。
 
 ### 回滚
 ```bash

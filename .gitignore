@@ -1,5 +1,6 @@
 # 动态运行时数据（不入版本）
-data/
+data/*
+!data/config.json.example
 *.log
 *.log.bak-brush
 *.inflight

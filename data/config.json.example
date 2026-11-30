@@ -1,0 +1,19 @@
+{
+  "panel": {
+    "user": "<你的面板用户名>",
+    "password": "<你的面板口令>"
+  },
+  "bind": "0.0.0.0",
+  "port": 8590,
+  "keepalive": {
+    "enabled": true,
+    "refreshSec": 60,
+    "deepEvery": 10,
+    "publicUrl": "<你的对外探测 URL，如 https://example.com/v1/models>"
+  },
+  "proxy": "<你的代理地址，如 http://127.0.0.1:7890；留空则不走代理>",
+  "notify": {
+    "enabled": false,
+    "wecomWebhook": ""
+  }
+}

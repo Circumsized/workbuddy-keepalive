@@ -33,10 +33,11 @@
 # ============================================================
 set -u
 
-BASE=/workspace/CPA/server-guard
+# 所有路径均可通过环境变量覆盖；以下为默认值（按部署环境调整）
+BASE=${SG_BASE:-/workspace/CPA/server-guard}
 LOG=$BASE/data/server-keepalive.log
 STATE=$BASE/data/server-keepalive.state.json
-PROJ=/root/.codebuddy/projects/workspace
+PROJ=${SG_PROJ_DIR:-/root/.codebuddy/projects/workspace}
 
 # 单实例互斥锁（watchdog + supervisor + 手动拉起可能并发；flock 保证全局唯一）
 LOCK=/workspace/CPA/data/.server-keepalive.lock
@@ -47,7 +48,7 @@ if command -v flock >/dev/null 2>&1 && exec 9>"$LOCK"; then
     exit 0
   fi
 fi
-CB=/root/.nvm/versions/node/v22.13.1/lib/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy
+CB=${SG_CODEBUDDY_BIN:-$(command -v codebuddy 2>/dev/null || echo /usr/local/bin/codebuddy)}
 REG_URL="http://127.0.0.1:65213/healthz/registry"
 HEALTH_URL="http://127.0.0.1:65225/api/health"
 CHECK_INTERVAL=${SG_CHECK_INTERVAL:-60}    # 续命打点周期（秒），须 < 60s 空闲阈值（v4.1 回退为高频固定）
